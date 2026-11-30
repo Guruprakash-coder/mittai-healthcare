@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("postgresql://neondb_owner:npg_HYPMWD91Znlb@ep-shiny-cloud-bdr0gf0m-pooler.c-8.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require")
+}
+
+enum Gender {
+  Male
+  Female
+  Other
+}
+
+enum PaymentStatus {
+  Pending
+  Paid
+  Failed
+  Cancelled
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  createdAt DateTime @default(now())
+}
+
+model Patient {
+  id        Int      @id @default(autoincrement())
+  name      String
+  age       Int
+  gender    Gender
+  phone     String
+  email     String   @unique
+  address   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  bills     Bill[]
+}
+
+model Bill {
+  id            Int           @id @default(autoincrement())
+  patientId     Int
+  patient       Patient       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  description   String
+  amount        Float
+  tax           Float
+  totalAmount   Float
+  paymentStatus PaymentStatus @default(Pending)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  payments      Payment[]
+}
+
+model Payment {
+  id                Int           @id @default(autoincrement())
+  billId            Int
+  bill              Bill          @relation(fields: [billId], references: [id], onDelete: Cascade)
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?
+  razorpaySignature String?
+  amount            Float
+  paymentStatus     PaymentStatus @default(Pending)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
