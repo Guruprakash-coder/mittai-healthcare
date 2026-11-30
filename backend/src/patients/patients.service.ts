@@ -12,7 +12,12 @@ import { UpdatePatientDto } from './dto/update-patient.dto';
 export class PatientsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(search?: string, gender?: string) {
+  async findAll(
+    search?: string,
+    gender?: string,
+    sortBy: 'createdAt' | 'name' | 'age' = 'createdAt',
+    sortOrder: 'asc' | 'desc' = 'desc',
+  ) {
     const where: Prisma.PatientWhereInput = {};
 
     if (search && search.trim()) {
@@ -23,9 +28,16 @@ export class PatientsService {
       where.gender = gender as Gender;
     }
 
+    const allowedSortFields = ['createdAt', 'name', 'age'] as const;
+    const orderField = allowedSortFields.includes(sortBy) ? sortBy : 'createdAt';
+    const orderDirection = sortOrder === 'asc' ? 'asc' : 'desc';
+
     const patients = await this.prisma.patient.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { bills: true } },
+      },
+      orderBy: { [orderField]: orderDirection },
     });
 
     return { success: true, data: patients };
@@ -34,7 +46,12 @@ export class PatientsService {
   async findOne(id: number) {
     const patient = await this.prisma.patient.findUnique({
       where: { id },
-      include: { bills: { orderBy: { createdAt: 'desc' } } },
+      include: {
+        bills: {
+          include: { payments: { orderBy: { createdAt: 'desc' } } },
+          orderBy: { createdAt: 'desc' },
+        },
+      },
     });
     if (!patient) {
       throw new NotFoundException(`Patient #${id} not found`);
@@ -43,8 +60,9 @@ export class PatientsService {
   }
 
   async create(dto: CreatePatientDto) {
+    const normalizedEmail = dto.email.toLowerCase().trim();
     const existing = await this.prisma.patient.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
+      where: { email: normalizedEmail },
     });
     if (existing) {
       throw new ConflictException('A patient with this email already exists');
@@ -52,9 +70,12 @@ export class PatientsService {
 
     const patient = await this.prisma.patient.create({
       data: {
-        ...dto,
         name: dto.name.trim(),
-        email: dto.email.toLowerCase().trim(),
+        age: dto.age,
+        gender: dto.gender,
+        phone: dto.phone.trim(),
+        email: normalizedEmail,
+        address: dto.address.trim(),
       },
     });
     return { success: true, data: patient };
@@ -78,9 +99,12 @@ export class PatientsService {
     const updated = await this.prisma.patient.update({
       where: { id },
       data: {
-        ...dto,
-        ...(dto.name ? { name: dto.name.trim() } : {}),
-        ...(dto.email ? { email: dto.email.toLowerCase().trim() } : {}),
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.age !== undefined ? { age: dto.age } : {}),
+        ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
+        ...(dto.address !== undefined ? { address: dto.address.trim() } : {}),
+        ...(dto.email !== undefined ? { email: dto.email.toLowerCase().trim() } : {}),
       },
     });
     return { success: true, data: updated };
@@ -89,6 +113,6 @@ export class PatientsService {
   async remove(id: number) {
     await this.findOne(id);
     await this.prisma.patient.delete({ where: { id } });
-    return { success: true, message: `Patient #${id} deleted` };
+    return { success: true, message: `Patient #${id} deleted successfully` };
   }
 }

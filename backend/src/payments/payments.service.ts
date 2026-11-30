@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   InternalServerErrorException,
+  Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
@@ -10,12 +11,13 @@ import { PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
+import { FailPaymentDto } from './dto/fail-payment.dto';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const Razorpay = require('razorpay');
+import Razorpay from 'razorpay';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
   private readonly razorpay: any;
   private readonly keyId: string;
   private readonly keySecret: string;
@@ -24,16 +26,30 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
   ) {
-    this.keyId = this.configService.get<string>('RAZORPAY_KEY_ID') || '';
-    this.keySecret = this.configService.get<string>('RAZORPAY_KEY_SECRET') || '';
+    this.keyId = (this.configService.get<string>('RAZORPAY_KEY_ID') || '').trim();
+    this.keySecret = (
+      this.configService.get<string>('RAZORPAY_KEY_SECRET') || ''
+    ).trim();
 
-    this.razorpay = new Razorpay({
-      key_id: this.keyId,
-      key_secret: this.keySecret,
-    });
+    if (this.keyId && this.keySecret) {
+      this.razorpay = new Razorpay({
+        key_id: this.keyId,
+        key_secret: this.keySecret,
+      });
+    }
+  }
+
+  private ensureRazorpayConfigured() {
+    if (!this.razorpay || !this.keyId || !this.keySecret) {
+      throw new InternalServerErrorException(
+        'Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the backend',
+      );
+    }
   }
 
   async createOrder(dto: CreateOrderDto) {
+    this.ensureRazorpayConfigured();
+
     const bill = await this.prisma.bill.findUnique({
       where: { id: dto.billId },
       include: { patient: true },
@@ -62,6 +78,7 @@ export class PaymentsService {
         notes: {
           billId: String(bill.id),
           patientId: String(bill.patientId),
+          patientName: bill.patient.name,
         },
       });
 
@@ -85,12 +102,21 @@ export class PaymentsService {
           bill,
         },
       };
-    } catch {
-      throw new InternalServerErrorException('Failed to create Razorpay order');
+    } catch (error: any) {
+      const razorpayMsg =
+        error?.error?.description ||
+        error?.message ||
+        'Failed to create Razorpay order';
+      this.logger.error(`Razorpay order creation failed: ${razorpayMsg}`);
+      throw new InternalServerErrorException(
+        `Razorpay order creation failed: ${razorpayMsg}`,
+      );
     }
   }
 
   async verifyPayment(dto: VerifyPaymentDto) {
+    this.ensureRazorpayConfigured();
+
     const bill = await this.prisma.bill.findUnique({ where: { id: dto.billId } });
     if (!bill) {
       throw new NotFoundException(`Bill #${dto.billId} not found`);
@@ -109,13 +135,19 @@ export class PaymentsService {
       crypto.timingSafeEqual(expectedBuf, actualBuf);
 
     if (!isSignatureValid) {
-      await this.prisma.payment.updateMany({
-        where: { razorpayOrderId: dto.razorpay_order_id },
-        data: {
-          razorpayPaymentId: dto.razorpay_payment_id,
-          razorpaySignature: dto.razorpay_signature,
-          paymentStatus: PaymentStatus.Failed,
-        },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.payment.updateMany({
+          where: { razorpayOrderId: dto.razorpay_order_id },
+          data: {
+            razorpayPaymentId: dto.razorpay_payment_id,
+            razorpaySignature: dto.razorpay_signature,
+            paymentStatus: PaymentStatus.Failed,
+          },
+        });
+        await tx.bill.update({
+          where: { id: dto.billId },
+          data: { paymentStatus: PaymentStatus.Failed },
+        });
       });
       throw new BadRequestException('Invalid Razorpay payment signature');
     }
@@ -141,7 +173,7 @@ export class PaymentsService {
       const updatedBill = await tx.bill.update({
         where: { id: dto.billId },
         data: { paymentStatus: PaymentStatus.Paid },
-        include: { patient: true },
+        include: { patient: true, payments: { orderBy: { createdAt: 'desc' } } },
       });
 
       return { payment: updatedPayment, bill: updatedBill };
@@ -154,7 +186,46 @@ export class PaymentsService {
     };
   }
 
-  async getPaymentDetails(billId: number) {
+  async recordFailure(dto: FailPaymentDto) {
+    const bill = await this.prisma.bill.findUnique({ where: { id: dto.billId } });
+    if (!bill) {
+      throw new NotFoundException(`Bill #${dto.billId} not found`);
+    }
+
+    if (bill.paymentStatus === PaymentStatus.Paid) {
+      throw new BadRequestException('Cannot mark an already paid bill as failed');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (dto.razorpay_order_id) {
+        await tx.payment.updateMany({
+          where: { razorpayOrderId: dto.razorpay_order_id },
+          data: {
+            ...(dto.razorpay_payment_id
+              ? { razorpayPaymentId: dto.razorpay_payment_id }
+              : {}),
+            paymentStatus: PaymentStatus.Failed,
+          },
+        });
+      }
+
+      const updatedBill = await tx.bill.update({
+        where: { id: dto.billId },
+        data: { paymentStatus: PaymentStatus.Failed },
+        include: { patient: true, payments: { orderBy: { createdAt: 'desc' } } },
+      });
+
+      return updatedBill;
+    });
+
+    return {
+      success: true,
+      message: dto.reason || 'Payment failure recorded',
+      data: result,
+    };
+  }
+
+  async getPaymentsByBill(billId: number) {
     const bill = await this.prisma.bill.findUnique({ where: { id: billId } });
     if (!bill) {
       throw new NotFoundException(`Bill #${billId} not found`);
@@ -166,5 +237,25 @@ export class PaymentsService {
     });
 
     return { success: true, data: payments };
+  }
+
+  async getAllPayments() {
+    const payments = await this.prisma.payment.findMany({
+      include: { bill: { include: { patient: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return { success: true, data: payments };
+  }
+
+  async getPaymentById(id: number) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id },
+      include: { bill: { include: { patient: true } } },
+    });
+    if (!payment) {
+      throw new NotFoundException(`Payment #${id} not found`);
+    }
+    return { success: true, data: payment };
   }
 }
