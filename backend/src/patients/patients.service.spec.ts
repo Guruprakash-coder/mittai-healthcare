@@ -5,16 +5,19 @@ import { Gender } from '@prisma/client';
 import { PatientsService } from './patients.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+type AnyMock = jest.Mock<(...args: any[]) => any>;
+const mockFn = (): AnyMock => jest.fn<(...args: any[]) => any>();
+
 describe('PatientsService', () => {
   let service: PatientsService;
   const mockPrisma = {
     patient: {
-      findMany: jest.fn(),
-      findUnique: jest.fn(),
-      findFirst: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
+      findMany: mockFn(),
+      findUnique: mockFn(),
+      findFirst: mockFn(),
+      create: mockFn(),
+      update: mockFn(),
+      delete: mockFn(),
     },
   };
 

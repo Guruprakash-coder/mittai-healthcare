@@ -7,35 +7,40 @@ import { PaymentStatus } from '@prisma/client';
 import { PaymentsService } from './payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+type AnyMock = jest.Mock<(...args: any[]) => any>;
+const mockFn = (): AnyMock => jest.fn<(...args: any[]) => any>();
+
 describe('PaymentsService', () => {
   let service: PaymentsService;
   const keySecret = 'test_secret_123';
 
   const mockTx = {
     payment: {
-      upsert: jest.fn(),
-      updateMany: jest.fn(),
+      upsert: mockFn(),
+      updateMany: mockFn(),
     },
     bill: {
-      update: jest.fn(),
+      update: mockFn(),
     },
   };
 
   const mockPrisma = {
     bill: {
-      findUnique: jest.fn(),
+      findUnique: mockFn(),
     },
     payment: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-      findUnique: jest.fn(),
-      updateMany: jest.fn(),
+      create: mockFn(),
+      findMany: mockFn(),
+      findUnique: mockFn(),
+      updateMany: mockFn(),
     },
-    $transaction: jest.fn((cb: (tx: typeof mockTx) => unknown) => cb(mockTx)),
+    $transaction: mockFn().mockImplementation((cb: (tx: typeof mockTx) => unknown) =>
+      cb(mockTx),
+    ),
   };
 
   const mockConfig = {
-    get: jest.fn((key: string) => {
+    get: mockFn().mockImplementation((key: string) => {
       if (key === 'RAZORPAY_KEY_ID') return 'rzp_test_123';
       if (key === 'RAZORPAY_KEY_SECRET') return keySecret;
       return '';
@@ -44,6 +49,15 @@ describe('PaymentsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation(
+      (cb: (tx: typeof mockTx) => unknown) => cb(mockTx),
+    );
+    mockConfig.get.mockImplementation((key: string) => {
+      if (key === 'RAZORPAY_KEY_ID') return 'rzp_test_123';
+      if (key === 'RAZORPAY_KEY_SECRET') return keySecret;
+      return '';
+    });
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PaymentsService,

@@ -5,18 +5,21 @@ import { PaymentStatus } from '@prisma/client';
 import { BillingService } from './billing.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+type AnyMock = jest.Mock<(...args: any[]) => any>;
+const mockFn = (): AnyMock => jest.fn<(...args: any[]) => any>();
+
 describe('BillingService', () => {
   let service: BillingService;
   const mockPrisma = {
     patient: {
-      findUnique: jest.fn(),
+      findUnique: mockFn(),
     },
     bill: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
+      create: mockFn(),
+      findMany: mockFn(),
+      findUnique: mockFn(),
+      update: mockFn(),
+      delete: mockFn(),
     },
   };
 
@@ -34,7 +37,7 @@ describe('BillingService', () => {
 
   it('computes totalAmount and defaults paymentStatus to Pending', async () => {
     mockPrisma.patient.findUnique.mockResolvedValue({ id: 1, name: 'Test' });
-    mockPrisma.bill.create.mockImplementation(async ({ data }) => ({
+    mockPrisma.bill.create.mockImplementation(async ({ data }: { data: any }) => ({
       id: 10,
       ...data,
     }));

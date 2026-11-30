@@ -6,20 +6,24 @@ import * as bcrypt from 'bcrypt';
 import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+type AnyMock = jest.Mock<(...args: any[]) => any>;
+const mockFn = (): AnyMock => jest.fn<(...args: any[]) => any>();
+
 describe('AuthService', () => {
   let service: AuthService;
   const mockPrisma = {
     user: {
-      findUnique: jest.fn(),
-      create: jest.fn(),
+      findUnique: mockFn(),
+      create: mockFn(),
     },
   };
   const mockJwtService = {
-    signAsync: jest.fn().mockResolvedValue('mock.jwt.token'),
+    signAsync: mockFn().mockResolvedValue('mock.jwt.token'),
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockJwtService.signAsync.mockResolvedValue('mock.jwt.token');
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
